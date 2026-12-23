@@ -110,13 +110,17 @@ def main():
             assert leak < 1e-5, f"3D frame leak at f={f_cut}: {leak}"
     print("  [5/8] PASS: BEAstStream (data-dep scene-cut gamma) has 0.00 future-frame leak")
 
-    # [6/8] Zero Dynamo graph breaks on `BEAstCausal`!
+    # [6/8] Zero Dynamo graph breaks across ALL 3 classes (`BEAstCausal`, `BEAstGlobal`, `BEAstStream`)!
     mc_bf = BEAstCausal(192, 4, chunk_size=64, overlap_size=64, d_local=32).to(DEV).bfloat16()
     xd = torch.randn(2, 256, 192, device=DEV, dtype=torch.bfloat16)
     dd = torch.zeros(2, 256, device=DEV, dtype=torch.long)
-    exp = torch._dynamo.explain(lambda a, d: mc_bf(a, doc_ids=d))(xd, dd)
-    assert exp.graph_break_count == 0, f"Unexpected breaks: {exp.graph_break_count}"
-    print(f"  [6/8] PASS: Dynamo explain on BEAstCausal -> graph_count={exp.graph_count}, break_count={exp.graph_break_count}")
+    exp_c = torch._dynamo.explain(lambda a, d: mc_bf(a, doc_ids=d))(xd, dd)
+    mg_bf = BEAstGlobal(128, 4, tree_sides=(16, 8, 4), keep_fracs=(0.5, 0.35, 0.35), dims_local=(32, 24, 16), staggered=True).to(DEV).bfloat16()
+    exp_g = torch._dynamo.explain(lambda a: mg_bf(a, (32, 32)))(torch.randn(1, 1024, 128, device=DEV, dtype=torch.bfloat16))
+    ms_bf = BEAstStream(128, 4, tree_sides=(8, 4), keep_fracs=(0.5, 0.5), dims_local=(32, 16)).to(DEV).bfloat16()
+    exp_s = torch._dynamo.explain(lambda a: ms_bf(a, (4, 16, 16)))(torch.randn(1, 4 * 256, 128, device=DEV, dtype=torch.bfloat16))
+    assert exp_c.graph_break_count == 0 and exp_g.graph_break_count == 0 and exp_s.graph_break_count == 0
+    print(f"  [6/8] PASS: ZERO Dynamo graph breaks across ALL 3 classes (Causal={exp_c.graph_break_count}, Global={exp_g.graph_break_count}, Stream={exp_s.graph_break_count})")
 
     # [7/8] Ordinary Kriging constant preservation + Multigrid zero-residual fixed point (IEEE-FP32 check)
     torch.set_float32_matmul_precision("highest")

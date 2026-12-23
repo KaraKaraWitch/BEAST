@@ -218,7 +218,10 @@ def morton_multigrid_vcycle(
         vcnt = valid_1d.view(1, n_blks, blk_vol).sum(dim=-1)
         ssum = raw_sc.view(M_eff, n_blks, blk_vol).sum(dim=-1)
         scores = torch.where(vcnt > 0.0, ssum / vcnt.clamp_min(1.0), torch.full_like(ssum, -1e4))
-        n_nonempty = int((vcnt > 0.0).sum().item())
+        # Exact closed-form non-empty tile count (pure Python int loop -> ZERO GPU->CPU sync & 0 Dynamo breaks!)
+        n_nonempty = 1
+        for s in spatial_shape:
+            n_nonempty *= ((shift + s - 1) // side) - (shift // side) + 1
 
         if active_blk is None:
             K = max(1, min(n_nonempty, int(math.ceil(keep_f * n_nonempty))))

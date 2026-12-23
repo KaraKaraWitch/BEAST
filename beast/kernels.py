@@ -11,7 +11,6 @@ BEAst Low-Level Kernels:
 from __future__ import annotations
 
 import math
-from functools import lru_cache
 from typing import Tuple
 
 import torch
@@ -346,60 +345,11 @@ def sym_cholesky_solve(g_sym: torch.Tensor, rhs: torch.Tensor) -> torch.Tensor:
 
 # ---------------------------------------------------------------------------
 # 3. Universal k-Dimensional Morton Z-Order Curve (`1D, 2D, 3D, 4D, ...`)
-#    Bounded LRU cache (`maxsize=64`) prevents GPU memory growth on dynamic shapes!
+#    Pure GPU closed-form bitwise encode/decode:
+#      - ZERO global cache / pinned GPU memory
+#      - ZERO torch.argsort / torch.nonzero / CPU sync
+#      - 100% Dynamo-traceable (`torch.compile` friendly!)
 # ---------------------------------------------------------------------------
-@lru_cache(maxsize=64)
-def _build_nd_morton_perm_cached(
-    spatial_shape: Tuple[int, ...],
-    root_side: int,
-    shift: int,
-    device_str: str,
-) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, int]:
-    device = torch.device(device_str)
-    k = len(spatial_shape)
-    assert root_side >= 1 and (root_side & (root_side - 1)) == 0
-    n_bits = int(round(math.log2(root_side)))
-
-    block_vol = root_side ** k
-    local_coords = torch.meshgrid(*[torch.arange(root_side, dtype=torch.long) for _ in range(k)], indexing="ij")
-    local_flat = [c.reshape(-1) for c in local_coords]
-    morton_code = torch.zeros(block_vol, dtype=torch.long)
-    for r in range(n_bits):
-        for a in range(k):
-            bit = (local_flat[k - 1 - a] >> r) & 1
-            morton_code |= bit << (r * k + a)
-    order_in_root = torch.argsort(morton_code)
-    ord_local = [c[order_in_root] for c in local_flat]
-
-    n_root_axes = []
-    for s in spatial_shape:
-        rem = (s + shift) % root_side
-        hp = shift + s + ((root_side - rem) % root_side)
-        n_root_axes.append(hp // root_side)
-
-    root_grid = torch.meshgrid(*[torch.arange(nr, dtype=torch.long) for nr in n_root_axes], indexing="ij")
-    n_roots = math.prod(n_root_axes)
-
-    orig_strides = [1] * k
-    for a in range(k - 2, -1, -1):
-        orig_strides[a] = orig_strides[a + 1] * spatial_shape[a + 1]
-
-    n_morton = n_roots * block_vol
-    valid = torch.ones(n_morton, dtype=torch.bool)
-    src_flat = torch.zeros(n_morton, dtype=torch.long)
-    for a in range(k):
-        ra = (root_grid[a].reshape(n_roots, 1) * root_side + ord_local[a].reshape(1, block_vol) - shift).reshape(-1)
-        valid &= (ra >= 0) & (ra < spatial_shape[a])
-        src_flat += ra.clamp(0, spatial_shape[a] - 1) * orig_strides[a]
-
-    n_orig = math.prod(spatial_shape)
-    valid_pos = torch.nonzero(valid, as_tuple=False).squeeze(-1)
-    inv_idx = torch.empty(n_orig, dtype=torch.long)
-    inv_idx[src_flat[valid_pos]] = valid_pos
-
-    return src_flat.to(device), valid.float().to(device), inv_idx.to(device), n_morton
-
-
 def build_nd_morton_perm(
     spatial_shape: Tuple[int, ...],
     root_side: int,
@@ -407,7 +357,63 @@ def build_nd_morton_perm(
     device: torch.device,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, int]:
     """Maps any rectangular k-D grid `(S_1, ..., S_k)` into flat 1D Morton-ordered root blocks."""
-    return _build_nd_morton_perm_cached(spatial_shape, root_side, shift, str(device))
+    k = len(spatial_shape)
+    assert root_side >= 1 and (root_side & (root_side - 1)) == 0
+    n_bits = int(round(math.log2(root_side)))
+    block_vol = root_side ** k
+
+    # 1. Closed-form bit-deinterleave: Morton offset `m in [0..block_vol-1]` -> local k-D coords
+    m = torch.arange(block_vol, device=device, dtype=torch.long)
+    ord_local = []
+    for a in range(k):
+        lc = torch.zeros(block_vol, device=device, dtype=torch.long)
+        for r in range(n_bits):
+            lc = lc | (((m >> (r * k + (k - 1 - a))) & 1) << r)
+        ord_local.append(lc)
+
+    # 2. Tile padded grid `(Hp_0, ..., Hp_{k-1})` into `n_roots` root hyper-blocks
+    n_root_axes = []
+    for s in spatial_shape:
+        rem = (s + shift) % root_side
+        hp = shift + s + ((root_side - rem) % root_side)
+        n_root_axes.append(hp // root_side)
+
+    root_grid = torch.meshgrid(
+        *[torch.arange(nr, device=device, dtype=torch.long) for nr in n_root_axes], indexing="ij"
+    )
+    n_roots = math.prod(n_root_axes)
+    n_morton = n_roots * block_vol
+
+    orig_strides = [1] * k
+    root_strides = [1] * k
+    for a in range(k - 2, -1, -1):
+        orig_strides[a] = orig_strides[a + 1] * spatial_shape[a + 1]
+        root_strides[a] = root_strides[a + 1] * n_root_axes[a + 1]
+
+    # Forward gather index: Morton slot -> original flat index (plus binary valid mask)
+    valid = torch.ones(n_morton, device=device, dtype=torch.bool)
+    src_flat = torch.zeros(n_morton, device=device, dtype=torch.long)
+    for a in range(k):
+        ra = (root_grid[a].reshape(n_roots, 1) * root_side + ord_local[a].reshape(1, block_vol) - shift).reshape(-1)
+        valid = valid & (ra >= 0) & (ra < spatial_shape[a])
+        src_flat = src_flat + ra.clamp(0, spatial_shape[a] - 1) * orig_strides[a]
+
+    # 3. Closed-form bit-interleave: original flat grid coords -> exact Morton slot (ZERO nonzero!)
+    orig_grid = torch.meshgrid(
+        *[torch.arange(s, device=device, dtype=torch.long) for s in spatial_shape], indexing="ij"
+    )
+    n_orig = math.prod(spatial_shape)
+    root_flat = torch.zeros(n_orig, device=device, dtype=torch.long)
+    loc_morton = torch.zeros(n_orig, device=device, dtype=torch.long)
+    for a in range(k):
+        p_a = orig_grid[a].reshape(-1) + shift
+        root_flat = root_flat + (p_a // root_side) * root_strides[a]
+        loc_a = p_a % root_side
+        for r in range(n_bits):
+            loc_morton = loc_morton | (((loc_a >> r) & 1) << (r * k + (k - 1 - a)))
+    inv_idx = root_flat * block_vol + loc_morton
+
+    return src_flat, valid.float(), inv_idx, n_morton
 
 
 # ---------------------------------------------------------------------------
@@ -433,7 +439,10 @@ def build_nd_partial_rope(
     if k == 1 or not spatial_isotropic:
         axes = [torch.arange(s, device=device, dtype=torch.float32) for s in grid_shape]
     else:
-        geom = math.prod(float(s) for s in grid_shape) ** (1.0 / float(k))
+        vol = 1.0
+        for s in grid_shape:
+            vol *= float(s)
+        geom = vol ** (1.0 / float(k))
         scale = 16.0 / max(geom, 1.0)
         axes = [(torch.arange(s, device=device, dtype=torch.float32) - 0.5 * (s - 1)) * scale for s in grid_shape]
 
