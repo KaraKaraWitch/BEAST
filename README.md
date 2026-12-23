@@ -36,7 +36,7 @@
 ## Observations: How We Got Here
 
 ### 1. Standard Attention works, but pays $O(N^2)$
-$$\mathbf{y}_i = \sum_{j=1}^{N} \operatorname{softmax}\!\left(\frac{q_i^\top k_j}{\sqrt{d}}\right) v_j$$
+$$\mathbf{y}_i = \sum_{j=1}^{N} \mathrm{softmax}\!\left(\frac{q_i^\top k_j}{\sqrt{d}}\right) v_j$$
 Every token compares against every other token directly. Recall is strong, but compute scales as $O(N^2)$ and autoregressive KV-cache memory scales as $O(N)$—which hits a wall at long context (`32K+`) and high-resolution images (`4K = 65,536` patches).
 
 ### 2. Linear RNNs (`RWKV-7`, `DeltaNet`) prove a compact $d \times d$ state works in $O(N)$
@@ -64,7 +64,7 @@ Putting those two observations together gives a two-stage coarse-to-fine $O(N)$ 
 
 $$I_0 = \Phi_2(Q_g)\Big(W \cdot \big(\Phi_2(K_g)^\top B \Phi_2(K_g)\big) + \Lambda_0\Big)^{-1}\Big(W \cdot \big(\Phi_2(K_g)^\top B V\big)\Big)$$
 
-$$I_\ell = I_{\ell-1} + \alpha_\ell \odot \operatorname{LocalSolve}\!\big(Q_\ell, K_\ell,\; \underbrace{V - I_{\ell-1}}_{\text{unexplained residual}}\big)$$
+$$I_\ell = I_{\ell-1} + \alpha_\ell \odot \mathrm{LocalSolve}\!\big(Q_\ell, K_\ell,\; \underbrace{V - I_{\ell-1}}_{\text{unexplained residual}}\big)$$
 
 - **Stage 1 ($I_0$):** Non-negative degree-2 ridge memory (`12 → 96` fused Triton lift + FP32 Cholesky). Runs as one global solve in bidirectional grids (`BEAstGlobal`), or a data-dependent causal prefix scan $W$ in 1D LLMs (`BEAstCausal`) and 3D/4D video (`BEAstStream`).
 - **Stage 2 ($\Delta J_\ell$):** Fits **only the residual $V - I_{\ell-1}$**—either on active Top-$K$ blocks of a flat Morton $2^k$-tree (`1D` binary tree, `2D` quadtree, `3D` octree) or a seam-free causal overlap window (`BEAstCausal`). Because the update is additive on the residual, whatever $I_0$ already got right stays untouched ($V = I_0 \Rightarrow \Delta J_\ell = 0$).
