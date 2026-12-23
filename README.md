@@ -1,6 +1,6 @@
 # BEAst: **BE**tter **A**ttention from the len**s** of a game developer
 
-> *Viewing $O(N)$ Attention as Global Illumination: Cascaded Radiance Probes (`Radiance Cascades`) + De-Crowded Least-Squares Solvers (`Gram-Delta`) + Anisotropic Spherical Gabor Bases.*
+> *Coarse-to-fine $O(N)$ attention: global degree-2 ridge memory + sparse hierarchical residual refinement across 1D text, 2D images, and 3D/4D video.*
 
 ## Grain of Salt (and a personal disclaimer)
 
@@ -33,29 +33,53 @@
 
 ---
 
-## Core Thesis
+## Observations: How We Got Here
 
-Kajiya's Rendering Equation (1986) and a residual Attention layer are the **exact same Fredholm integral (linear transport) operator**:
+### 1. Standard Attention works, but pays $O(N^2)$
+$$\mathbf{y}_i = \sum_{j=1}^{N} \operatorname{softmax}\!\left(\frac{q_i^\top k_j}{\sqrt{d}}\right) v_j$$
+Every token compares against every other token directly. Recall is strong, but compute scales as $O(N^2)$ and autoregressive KV-cache memory scales as $O(N)$—which hits a wall at long context (`32K+`) and high-resolution images (`4K = 65,536` patches).
 
-$$L_{\text{out}}(\mathbf{x}) = L_e(\mathbf{x}) + \int K(\mathbf{x}, \mathbf{y})\, L_{\text{in}}(\mathbf{y})\, d\mathbf{y}
-\qquad \Longleftrightarrow \qquad
-\mathbf{x}_{\text{out}}(i) = \mathbf{x}_{\text{in}}(i) + \sum_{j=1}^{N} A(q_i, k_j)\, v_j$$
+### 2. Linear RNNs (`RWKV-7`, `DeltaNet`) prove a compact $d \times d$ state works in $O(N)$
+$$S_t = S_{t-1}\big(w_t - k_t k_t^\top\big) + v_t k_t^\top, \qquad \mathbf{y}_t = q_t^\top S_t$$
+We know this works in practice: maintaining a fixed-size associative memory $S_t$ gives linear $O(N)$ scaling and constant $O(1)$ decode memory. The catch is that updating $S_t$ one token at a time is an *online* rank-1 approximation—it introduces 1D scan-order bias (awkward in 2D/3D) and can only partially decorrelate overlapping keys before earlier tokens decay.
 
-| Graphics Engine GI Primitive | Exact Attention Equivalent | Strength / Failure Mode |
-|---|---|---|
-| All-Pairs Radiosity / Raytracing | $O(N^2)$ Softmax Attention | Crisp & exact, explodes at 4K (`4.3B` pairs) |
-| Raw Additive L1 SH Lightprobe | Naive Linear Attn (`SANA`, `Performer`) | Fast $O(N)$, but 950 sky patches drown 1 face |
-| Least-Squares L1 SH Probe | **Gram-Delta v1 (`Kanata v14b+`)** | De-crowded (`G⁻¹`), fast $O(N)$, but single global scale caps slots at `d = 64` |
-| **2D Radiance Cascades + Anisotropic/L2 Far-Field + DDGI Temporal Cache** | **`BEAst` (This Repo)** | **Penumbra Axiom (`Tiles × Slots = O(N)`):** lossless full-rank local tiles + L2/Gabor far-field + Porter-Duff visibility merge (`Jₙ + βₙ · Iₙ₊₁`) + `DDGI` temporal `(Gₜ, Rₜ)` |
+### 3. Solving that same Delta Rule in closed form gives Inverse-Gram Ridge Attention (`Gram-Delta`)
+$$S = \big(K^\top B K + \lambda I\big)^{-1} K^\top B V, \qquad Y = Q S$$
+*(Rooted in inverse-Gram / least-squares attention: Garnelo & Czarnecki, `arXiv:2305.10203`; Coulombe, `arXiv:2504.09663`.)*
+
+Instead of approximate sequential updates, inverting the tiny $d \times d$ Gram matrix solves the exact global least-squares fit in one shot. Correlated background tokens (e.g. 950 sky patches) automatically whiten down into one subspace direction rather than drowning out a rare foreground token—still strictly $O(N)$ and order-free.
+
+**Where flat `Gram-Delta` still hits a wall:**
+1. **Linear signed kernel ($q^\top k$):** can flip sign and only fits flat hyperplanes rather than sharper positive peaks.
+2. **Global rank ceiling ($d$ slots for the whole canvas/sequence):** once a scene has more distinct fine details than global slots (e.g. `128` local entities competing for `64` slots), a single global solve inevitably blurs them.
+
+### 4. Real-time graphics solved this exact transport bottleneck decades ago
+Kajiya's rendering equation $L_{\text{out}}(\mathbf{x}) = L_e(\mathbf{x}) + \int K(\mathbf{x}, \mathbf{y})\, L_{\text{in}}(\mathbf{y})\, d\mathbf{y}$ is the exact same linear transport problem:
+- **Flat linear `Gram-Delta`** behaves like a single **L1 Spherical Harmonics probe**: fast, de-crowded broad context, too smooth and rank-capped for dense fine detail.
+- **Lifting keys to a degree-2 non-negative basis $\Phi_2(k)$** ($\langle \Phi_2(q), \Phi_2(k)\rangle = (1 + q^\top k)^2 \ge 0$, with Ordinary Kriging $\sum w = 1$) behaves like upgrading **L1 → L2 SH**: strictly non-negative, sharper directional lobes, `100%` `RoPE`-compatible.
+- **How engines (`Radiance Cascades`, `Virtual Shadow Maps`) recover crisp local detail without $O(N^2)$:** stop cramming high-frequency detail into the global probe—use the global probe for the far-field, and refine **only the unexplained residual** locally through a coarse-to-fine hierarchy.
+
+### 5. Where that lands: `BEAst`
+Putting those two observations together gives a two-stage coarse-to-fine $O(N)$ operator:
+
+$$I_0 = \Phi_2(Q_g)\Big(W \cdot \big(\Phi_2(K_g)^\top B \Phi_2(K_g)\big) + \Lambda_0\Big)^{-1}\Big(W \cdot \big(\Phi_2(K_g)^\top B V\big)\Big)$$
+
+$$I_\ell = I_{\ell-1} + \alpha_\ell \odot \operatorname{LocalSolve}\!\big(Q_\ell, K_\ell,\; \underbrace{V - I_{\ell-1}}_{\text{unexplained residual}}\big)$$
+
+- **Stage 1 ($I_0$):** Non-negative degree-2 ridge memory (`12 → 96` fused Triton lift + FP32 Cholesky). Runs as one global solve in bidirectional grids (`BEAstGlobal`), or a data-dependent causal prefix scan $W$ in 1D LLMs (`BEAstCausal`) and 3D/4D video (`BEAstStream`).
+- **Stage 2 ($\Delta J_\ell$):** Fits **only the residual $V - I_{\ell-1}$**—either on active Top-$K$ blocks of a flat Morton $2^k$-tree (`1D` binary tree, `2D` quadtree, `3D` octree) or a seam-free causal overlap window (`BEAstCausal`). Because the update is additive on the residual, whatever $I_0$ already got right stays untouched ($V = I_0 \Rightarrow \Delta J_\ell = 0$).
+
+![BEAst Architecture](docs/fig1_beast_arxiv.png)
 
 ---
 
 ## Key Prior Art & Inspirations
 
-1. **Split Radiance Cascades** — Rouli Freeman, Alexander Sannikov, Joe Pitt-Francis (`arXiv:2607.20384`): Penumbra Axiom ($\Delta s_n = \Delta s_0 2^n$, $|\Omega_n| = |\Omega_0| K^n$), Porter-Duff premultiplied transmittance merging ($I_n = J_n + \beta_n \cdot \operatorname{Interp}(I_{n+1})$), and 3D sparse/temporal cache insights.
-2. **Beyond Spherical Harmonics** — Ewa Miazga, Jorge Condor, Piotr Didyk (`arXiv:2606.09794`): Systematic proof that **anisotropic** + **coupled harmonic-modulated envelopes (`NASGabor`)** with **proper normalization** beat L3 SH at $5\times$ smaller footprint.
-3. **Gram-Delta / Inverse-Gram Fast-Weight Attention** — Garnelo & Czarnecki (`arXiv:2305.10203`), Coulombe (`arXiv:2504.09663`), and `Kanata v14b+` (`GramDeltaLinKV2DMix`).
-4. **DDGI** — Majercik et al. (2019): Temporal hysteresis irradiance probe cache $\implies$ running `(Gₜ, Rₜ)` for `O(1)`-in-time video.
+1. **Inverse-Gram / Least-Squares Attention** — Garnelo & Czarnecki (`arXiv:2305.10203`), Coulombe (`arXiv:2504.09663`).
+2. **Online Delta Rule & Linear RNNs** — RWKV-7 (Peng et al.), Gated DeltaNet (Yang et al.), Mamba-2 `segsum` (Dao & Gu).
+3. **Split Radiance Cascades** — Rouli Freeman, Alexander Sannikov, Joe Pitt-Francis (`arXiv:2607.20384`): Penumbra Axiom ($\Delta s_n = \Delta s_0 2^n$, $|\Omega_n| = |\Omega_0| K^n$) and hierarchical coarse-to-fine transport.
+4. **Beyond Spherical Harmonics** — Ewa Miazga, Jorge Condor, Piotr Didyk (`arXiv:2606.09794`): Higher-order/anisotropic spherical bases and normalization stability.
+5. **DDGI** — Majercik et al. (2019): Running hysteresis probe caches $\implies$ causal `(Gₜ, Rₜ)` state for streaming video & 1D text.
 
 ---
 
@@ -68,7 +92,7 @@ $$L_{\text{out}}(\mathbf{x}) = L_e(\mathbf{x}) + \int K(\mathbf{x}, \mathbf{y})\
   - `beast/causal.py` — **`BEAstCausal`**: Token-causal 1D LLMs (data-dependent $\gamma_j(\bar{x}_j)$, seam-free `overlap_size = chunk_size`, EOS document isolation, and exact $O(1)$ `step_token()` decode cache).
   - `beast/stream.py` — **`BEAstStream`**: Causal time × bidirectional $k$-D space (`3D` video, `4D` volumetric video, scene-cut data-dependent $\gamma_t(\bar{x}_t)$).
 - `tests/` — Verification & multi-dimensional Sins torture battery:
-  - `tests/test_contracts.py` — 8 machine-precision invariants (Born-L2 parity, `1D–4D` Morton bijection, strict 1D/3D causality, exact `forward() == step_token()`, `0` Dynamo graph breaks, BF16 grads).
+  - `tests/test_contracts.py` — 11 machine-precision invariants (Born-L2 parity, `1D–4D` Morton bijection, strict 1D/3D causality, mid-chunk EOS isolation, Mamba-2 `segsum` guard, exact `forward() == step_token()`, `0` Dynamo graph breaks across all 3 classes, BF16 grads).
   - `tests/test_sins_nd.py` — Unified `1D • 2D • 3D • 4D` Sins torture suite + `4K` XL FP16 scaling.
 - `evals/` — End-to-end training benchmarks:
   - `evals/train_modded_nanogpt.py` — 124M `modded-nanogpt` drop-in benchmark on FineWeb10B (`./data/fineweb10B/`).
