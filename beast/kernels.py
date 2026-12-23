@@ -11,7 +11,8 @@ BEAst Low-Level Kernels:
 from __future__ import annotations
 
 import math
-from typing import Dict, Tuple
+from functools import lru_cache
+from typing import Tuple
 
 import torch
 import triton
@@ -345,22 +346,16 @@ def sym_cholesky_solve(g_sym: torch.Tensor, rhs: torch.Tensor) -> torch.Tensor:
 
 # ---------------------------------------------------------------------------
 # 3. Universal k-Dimensional Morton Z-Order Curve (`1D, 2D, 3D, 4D, ...`)
+#    Bounded LRU cache (`maxsize=64`) prevents GPU memory growth on dynamic shapes!
 # ---------------------------------------------------------------------------
-_MORTON_CACHE: Dict[Tuple, Tuple[torch.Tensor, torch.Tensor, torch.Tensor, int]] = {}
-
-
-def build_nd_morton_perm(
+@lru_cache(maxsize=64)
+def _build_nd_morton_perm_cached(
     spatial_shape: Tuple[int, ...],
     root_side: int,
     shift: int,
-    device: torch.device,
+    device_str: str,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, int]:
-    """Maps any rectangular k-D grid `(S_1, ..., S_k)` into flat 1D Morton-ordered root blocks."""
-    key = (spatial_shape, root_side, shift, str(device))
-    cached = _MORTON_CACHE.get(key)
-    if cached is not None:
-        return cached
-
+    device = torch.device(device_str)
     k = len(spatial_shape)
     assert root_side >= 1 and (root_side & (root_side - 1)) == 0
     n_bits = int(round(math.log2(root_side)))
@@ -402,9 +397,17 @@ def build_nd_morton_perm(
     inv_idx = torch.empty(n_orig, dtype=torch.long)
     inv_idx[src_flat[valid_pos]] = valid_pos
 
-    res = (src_flat.to(device), valid.float().to(device), inv_idx.to(device), n_morton)
-    _MORTON_CACHE[key] = res
-    return res
+    return src_flat.to(device), valid.float().to(device), inv_idx.to(device), n_morton
+
+
+def build_nd_morton_perm(
+    spatial_shape: Tuple[int, ...],
+    root_side: int,
+    shift: int,
+    device: torch.device,
+) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, int]:
+    """Maps any rectangular k-D grid `(S_1, ..., S_k)` into flat 1D Morton-ordered root blocks."""
+    return _build_nd_morton_perm_cached(spatial_shape, root_side, shift, str(device))
 
 
 # ---------------------------------------------------------------------------

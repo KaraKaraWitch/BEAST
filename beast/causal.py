@@ -153,24 +153,43 @@ class BEAstCausal(nn.Module):
             Nc = Mc - 1
             kf_prev = kf_p.reshape(M, Mc, C, df)[:, :-1].reshape(M * Nc, C, df).float()
             vf_prev = v_p.reshape(M, Mc, C, hd)[:, :-1].reshape(M * Nc, C, hd).float()
-            b0_prev = b0_p.reshape(M, Mc, C, 1)[:, :-1].reshape(M * Nc, C, 1).float()
+            b0_prev_raw = b0_p.reshape(M, Mc, C, 1)[:, :-1].float()  # (M, Nc, C, 1)
+
+            # Exact mid-chunk EOS isolation (fixes Attack 1 cross-doc leak!):
+            #   - Writer side: only tokens belonging to chunk j's trailing document enter (dG_j, dR_j) & x_bar_j!
+            #   - Reader side: only tokens belonging to chunk m's leading document read I0 from past chunks!
+            if doc_p is not None:
+                doc_ch = doc_p.view(B, Mc, C)
+                writer_m = (doc_ch[:, :-1, :] == doc_ch[:, :-1, -1:]).float()   # (B, Nc, C)
+                reader_m = (doc_ch[:, 1:, :] == doc_ch[:, 1:, :1]).float()      # (B, Nc, C)
+                b0_prev = (b0_prev_raw * writer_m.unsqueeze(1).expand(B, Hh, Nc, C).reshape(M, Nc, C, 1)).reshape(M * Nc, C, 1)
+                x_prev_ch = x_p.view(B, Mc, C, D)[:, :-1]
+                x_bar_prev = (x_prev_ch * writer_m.unsqueeze(-1).to(dt)).sum(dim=2) / writer_m.sum(dim=2, keepdim=True).clamp_min(1.0).to(dt)
+                # Reset carry whenever chunk r's leading doc != chunk r-1's trailing doc, OR chunk r had an internal EOS!
+                m_idx = torch.arange(Nc, device=x.device)
+                if Nc <= 1024:
+                    valid_pair = (m_idx.unsqueeze(1) >= m_idx.unsqueeze(0)).unsqueeze(0) & (
+                        doc_ch[:, 1:, 0].unsqueeze(2) == doc_ch[:, :-1, -1].unsqueeze(1)
+                    )
+                    doc_reset_after = None
+                else:
+                    valid_pair = None
+                    # Reset before step r if step r's trailing doc != step r-1's trailing doc (r>=1)
+                    doc_reset_after = torch.zeros((B, Nc), device=x.device, dtype=torch.bool)
+                    doc_reset_after[:, 1:] = (doc_ch[:, 1:-1, -1] != doc_ch[:, :-2, -1])
+            else:
+                b0_prev = b0_prev_raw.reshape(M * Nc, C, 1)
+                x_bar_prev = x_p.view(B, Mc, C, D)[:, :-1].mean(dim=2)
+                reader_m = None
+                valid_pair = None
+                doc_reset_after = None
+
             dGR = torch.bmm((kf_prev * b0_prev).transpose(-2, -1), torch.cat([kf_prev, vf_prev], dim=-1)).view(M, Nc, df * (df + hd))
             dM = b0_prev.sum(dim=1).view(M, Nc, 1)
             dGRM = torch.cat([dGR, dM], dim=-1)
 
-            # Strictly causal data-dependent chunk retention from PAST chunks `0 .. Mc-2` only!
-            x_bar_prev = x_p.view(B, Mc, C, D)[:, :-1].mean(dim=2)              # (B, Nc, D)
             log_g = F.logsigmoid(self.gamma_proj(x_bar_prev).float()).transpose(1, 2)  # (B, Hh, Nc)
-
-            m_idx = torch.arange(Nc, device=x.device)
-            valid_pair = (m_idx.unsqueeze(1) >= m_idx.unsqueeze(0)).unsqueeze(0)
-            if doc_p is not None:
-                doc_ch = doc_p.view(B, Mc, C)
-                valid_pair = valid_pair & (doc_ch[:, 1:, 0].unsqueeze(2) == doc_ch[:, :-1, -1].unsqueeze(1))
-            else:
-                valid_pair = valid_pair.expand(B, -1, -1)
-
-            GRM = ddgi_prefix_scan(dGRM, log_g, valid_pair)
+            GRM = ddgi_prefix_scan(dGRM, log_g, valid_pair, doc_reset_after=doc_reset_after)
             GR2 = GRM[:, :, :-1].reshape(M * Nc, df, df + hd)
             G_all, R_all = GR2[:, :, :df].contiguous(), GR2[:, :, df:].contiguous()
             M_all = GRM[:, :, -1:].reshape(M * Nc, 1)
@@ -179,9 +198,15 @@ class BEAstCausal(nn.Module):
             n_scale = (M_all / float(C)).clamp_min(0.25)
             lam_b = lam_f.unsqueeze(0).unsqueeze(2).expand(B, -1, Nc, -1).reshape(M * Nc, df) * n_scale
             S_all = sym_cholesky_solve(G_all + torch.diag_embed(lam_b), R_all).to(dt)
-            I0_tail = torch.bmm(qf_p.reshape(M, Mc, C, df)[:, 1:].reshape(M * Nc, C, df), S_all)
+            I0_tail = torch.bmm(qf_p.reshape(M, Mc, C, df)[:, 1:].reshape(M * Nc, C, df), S_all).view(M, Nc, C, hd)
+            if reader_m is not None:
+                # Zero out I0 for any token belonging to a brand-new doc starting mid-chunk m,
+                # OR if chunk m's leading doc != chunk m-1's trailing doc (in O(Nc) super-block mode)!
+                cont_m = (doc_ch[:, 1:, :1] == doc_ch[:, :-1, -1:]).float()     # (B, Nc, 1)
+                r_mask = (reader_m * cont_m).unsqueeze(1).expand(B, Hh, Nc, C).reshape(M, Nc, C, 1).to(dt)
+                I0_tail = I0_tail * r_mask
             I0_c0 = torch.zeros((M, 1, C, hd), device=x.device, dtype=dt)
-            I0 = torch.cat([I0_c0, I0_tail.view(M, Nc, C, hd)], dim=1).reshape(B, Hh, Tp, hd)[:, :, :T, :]
+            I0 = torch.cat([I0_c0, I0_tail], dim=1).reshape(B, Hh, Tp, hd)[:, :, :T, :]
         else:
             I0 = torch.zeros_like(v)
 

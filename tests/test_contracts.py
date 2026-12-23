@@ -159,6 +159,30 @@ def main():
     assert torch.isfinite(out_ext).all() and torch.isfinite(lg_ext.grad).all() and torch.isfinite(dgrm_ext.grad).all()
     print("  [9/9] PASS: Extreme Mamba-2 segsum trap (log_gamma=-50, upper diff=+3200) -> 0 NaN/Inf in fwd & bwd!")
 
+    # [10/10] Mid-Chunk EOS Cross-Document Isolation (Attack 1 permanent regression test!)
+    with torch.no_grad():
+        mc_doc = BEAstCausal(128, 4, chunk_size=128, overlap_size=128, d_local=32).to(DEV).eval()
+        mc_doc.gamma_proj.weight.normal_(0, 0.3)
+        xd2 = torch.randn(1, 384, 128, device=DEV)
+        dids = torch.zeros(1, 384, device=DEV, dtype=torch.long)
+        dids[:, 51:200] = 1; dids[:, 200:] = 2
+        yc = mc_doc(xd2, doc_ids=dids)
+        xa0 = xd2.clone(); xa0[:, :50] += 1000.0
+        xa1 = xd2.clone(); xa1[:, 51:196] += 1000.0
+        lk0 = float((yc[:, 128:] - mc_doc(xa0, doc_ids=dids)[:, 128:]).abs().max().item())
+        lk1 = float((yc[:, 204:] - mc_doc(xa1, doc_ids=dids)[:, 204:]).abs().max().item())
+        assert lk0 < 1e-6 and lk1 < 1e-6, f"Cross-doc leak: {lk0}, {lk1}"
+    print(f"  [10/10] PASS: Mid-Chunk EOS Cross-Doc Isolation (Doc0->1/2={lk0:.1e}, Doc1->2={lk1:.1e})!")
+
+    # [11/11] O(Nc) Hierarchical Super-Block Scan == Dense Scan Exact Parity!
+    torch.set_float32_matmul_precision("highest")
+    lg_h = F.logsigmoid(torch.randn(1, 4, 300, device=DEV) + 2.0)
+    dg_h = torch.randn(4, 300, 16, device=DEV)
+    h_err = float((ddgi_prefix_scan(dg_h, lg_h, None, super_block=512) - ddgi_prefix_scan(dg_h, lg_h, None, super_block=128)).abs().max().item())
+    torch.set_float32_matmul_precision(prev_prec)
+    assert h_err < 1e-4, f"Super-block scan err={h_err}"
+    print(f"  [11/11] PASS: O(Nc) Hierarchical Super-Block Scan exact parity | max_err={h_err:.2e}!")
+
 
 if __name__ == "__main__":
     main()

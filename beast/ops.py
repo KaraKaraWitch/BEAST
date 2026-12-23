@@ -47,35 +47,76 @@ def kriging_ridge(log_lam: torch.Tensor) -> torch.Tensor:
 
 
 def ddgi_prefix_scan(
-    dGRM: torch.Tensor,                      # (M, Nc, df*(df+hd) + 1) FP32
+    dGRM: torch.Tensor,                      # (M, Nc, D_flat) FP32
     log_gamma: torch.Tensor,                 # (B, Hh, Nc) <= 0  data-dependent log retention per group!
     valid_pair: Optional[torch.Tensor],      # (B, Nc, Nc) bool or None (defaults to lower-triangular)
     *,
     ema_input_scale: Optional[torch.Tensor] = None,  # optional (B, Hh, 1, Nc) `(1 - gamma_j)` for DDGI video EMA
+    doc_reset_after: Optional[torch.Tensor] = None,  # optional (B, Nc) bool: True if state resets BEFORE group r (for O(Nc) super-block scan!)
+    super_block: int = 1024,
 ) -> torch.Tensor:
     """
-    Exact closed-form FP32 prefix scan for data-dependent recurrence:
+    Exact FP32 data-dependent prefix scan for recurrence:
         S_r = gamma_r * S_{r-1} + u_r  =>  S_r = sum_{j <= r} exp(cs_r - cs_j) * u_j
-    Uses Mamba-2's FP32 double-`where` segsum guard so upper-triangle `c_r - c_j > 0` NEVER enters `exp()`
-    (100% immune to `exp(+large) * 0 = NaN` in forward or backward even at extreme `log_gamma = -50`!).
+    - Uses Mamba-2's FP32 double-`where` segsum guard (100% NaN-free even at `log_gamma = -50`).
+    - For `Nc <= super_block` (<= 131K tokens @ C=128): 1 fast dense cuBLAS `bmm(W, dGRM)`.
+    - For `Nc > super_block` (256K -> 1M+ tokens): strictly O(Nc) super-block hierarchical scan!
     """
     B, Hh, Nc = log_gamma.shape
     M = B * Hh
-    # Strictly FP32 cumsum (never BF16!)
-    cs = log_gamma.float().cumsum(dim=-1)                               # (B, Hh, Nc)
-    diff_log = cs.unsqueeze(-1) - cs.unsqueeze(-2)                      # (B, Hh, Nc, Nc)
-    if valid_pair is None:
-        idx = torch.arange(Nc, device=log_gamma.device)
-        mask_bool = (idx.unsqueeze(1) >= idx.unsqueeze(0)).view(1, 1, Nc, Nc).expand(B, Hh, Nc, Nc)
-    else:
-        mask_bool = valid_pair.unsqueeze(1).expand(B, Hh, Nc, Nc)
-    # Double-`where` segsum guard: masked entries see finite 0.0 inside exp(), then exact 0.0 outside!
-    zero = torch.zeros_like(diff_log)
-    safe_diff = torch.where(mask_bool, diff_log.clamp_max(0.0), zero)
-    W = torch.where(mask_bool, torch.exp(safe_diff), zero)
-    if ema_input_scale is not None:
-        W = W * ema_input_scale.float()
-    return torch.bmm(W.reshape(M, Nc, Nc), dGRM.float())
+    lg_f = log_gamma.float()
+    dGRM_f = dGRM.float()
+
+    # Fast single-matmul path for Nc <= super_block
+    if Nc <= super_block:
+        cs = lg_f.cumsum(dim=-1)
+        diff_log = cs.unsqueeze(-1) - cs.unsqueeze(-2)
+        if valid_pair is None:
+            idx = torch.arange(Nc, device=log_gamma.device)
+            mask_bool = (idx.unsqueeze(1) >= idx.unsqueeze(0)).view(1, 1, Nc, Nc).expand(B, Hh, Nc, Nc)
+        else:
+            mask_bool = valid_pair.unsqueeze(1).expand(B, Hh, Nc, Nc)
+        zero = torch.zeros_like(diff_log)
+        safe_diff = torch.where(mask_bool, diff_log.clamp_max(0.0), zero)
+        W = torch.where(mask_bool, torch.exp(safe_diff), zero)
+        if ema_input_scale is not None:
+            W = W * ema_input_scale.float()
+        return torch.bmm(W.reshape(M, Nc, Nc), dGRM_f)
+
+    # Strictly O(Nc) hierarchical super-block scan for ultra-long contexts (`64K -> 1M+` tokens)!
+    # Within each super-block of size `sb <= 128`, run parallel `sb x sb` matmul; carry ONLY 1 state across super-blocks!
+    u_all = dGRM_f if ema_input_scale is None else (dGRM_f * ema_input_scale.float().reshape(M, Nc, 1))
+    outs = []
+    carry = torch.zeros((M, 1, dGRM_f.shape[-1]), device=dGRM_f.device, dtype=torch.float32)
+    for start in range(0, Nc, super_block):
+        end = min(start + super_block, Nc)
+        sb = end - start
+        lg_b = lg_f[:, :, start:end]                                   # (B, Hh, sb)
+        u_b = u_all[:, start:end, :]                                   # (M, sb, D_flat)
+        if doc_reset_after is not None:
+            # Zero-out decay whenever a document boundary occurred before step `r`!
+            rst_b = doc_reset_after[:, start:end].unsqueeze(1)         # (B, 1, sb) bool
+            seg_b = rst_b.long().cumsum(dim=-1)                        # (B, 1, sb)
+            idx_b = torch.arange(sb, device=log_gamma.device)
+            mask_b = (idx_b.unsqueeze(1) >= idx_b.unsqueeze(0)).view(1, 1, sb, sb) & (seg_b.unsqueeze(-1) == seg_b.unsqueeze(-2))
+            mask_b = mask_b.expand(B, Hh, sb, sb)
+            carry_alive = (seg_b == 0).float().expand(B, Hh, sb)       # (B, Hh, sb)
+        else:
+            idx_b = torch.arange(sb, device=log_gamma.device)
+            mask_b = (idx_b.unsqueeze(1) >= idx_b.unsqueeze(0)).view(1, 1, sb, sb).expand(B, Hh, sb, sb)
+            carry_alive = torch.ones((B, Hh, sb), device=log_gamma.device, dtype=torch.float32)
+
+        cs_b = lg_b.cumsum(dim=-1)
+        diff_b = cs_b.unsqueeze(-1) - cs_b.unsqueeze(-2)
+        zero_b = torch.zeros_like(diff_b)
+        W_b = torch.where(mask_b, torch.exp(torch.where(mask_b, diff_b.clamp_max(0.0), zero_b)), zero_b)
+        local_s = torch.bmm(W_b.reshape(M, sb, sb), u_b)               # (M, sb, D_flat)
+        # Carry from previous super-block decays by `exp(cs_b)` (masked to 0 after any doc reset!)
+        c_decay = (torch.exp(cs_b.clamp_max(0.0)) * carry_alive).reshape(M, sb, 1)
+        s_b = local_s + c_decay * carry
+        outs.append(s_b)
+        carry = s_b[:, -1:, :]
+    return torch.cat(outs, dim=1)
 
 
 def l2_born_global_solve(
@@ -138,8 +179,19 @@ def morton_multigrid_vcycle(
     k_sp = len(spatial_shape)
     branch_b = 1 << k_sp
 
-    root_side = tree_sides[0]
-    shift = (tree_sides[-1] // 2) if staggered else 0
+    # Automatically drop oversized coarse levels when grid is smaller than `tree_sides[0]` (eliminates 4x bloat!)
+    max_s = max(spatial_shape)
+    start_lvl = 0
+    while start_lvl < len(tree_sides) - 1 and tree_sides[start_lvl] > max_s:
+        start_lvl += 1
+    # Also avoid 4x staggered padding blowup when grid equals root_side exactly (`16x16` + shift=2 -> 32x32!)
+    eff_sides = tree_sides[start_lvl:]
+    eff_keeps = keep_fracs[start_lvl:]
+    eff_dims = dims_local[start_lvl:]
+    eff_lams = log_lam_locs[start_lvl:]
+
+    root_side = eff_sides[0]
+    shift = (eff_sides[-1] // 2) if (staggered and min(spatial_shape) > root_side) else 0
     src_idx, valid_1d, inv_idx, N_m = build_nd_morton_perm(spatial_shape, root_side, shift, v.device)
     val_m = valid_1d.view(1, N_m, 1)
 
@@ -147,20 +199,22 @@ def morton_multigrid_vcycle(
     I_m = I0[:, src_idx, :] * val_m.to(dt)
     ql_m = ql[:, src_idx, :]
     kl_m = kl[:, src_idx, :]
-    b_m = betas_loc[:, src_idx, :] * val_m.to(dt)
-    a_m = alphas_loc[:, src_idx, :]
+    b_m = betas_loc[:, src_idx, start_lvl:] * val_m.to(dt)
+    a_m = alphas_loc[:, src_idx, start_lvl:]
     ch_m = comp_hint[:, src_idx, :]
 
     rw = F.softplus(res_weight).expand(B_eff, -1, 1).reshape(M_eff, 1, 1)
     child_off = torch.arange(branch_b, device=v.device, dtype=torch.long).view(1, 1, branch_b)
     active_blk: Optional[torch.Tensor] = None
 
-    for lvl, (side, keep_f, dk) in enumerate(zip(tree_sides, keep_fracs, dims_local)):
+    for lvl, (side, keep_f, dk) in enumerate(zip(eff_sides, eff_keeps, eff_dims)):
         blk_vol = side ** k_sp
         n_blks = N_m // blk_vol
 
+        # True scale-invariant relative residual `||V - I|| / (||V|| + 1e-4)` defeats the "Noisy TV" hijack!
         res_m = (v_m - I_m) * val_m.to(dt)
-        raw_sc = (rw * torch.log1p(res_m.float().norm(dim=-1, keepdim=True)) + ch_m.float()) * val_m
+        rel_err = res_m.float().norm(dim=-1, keepdim=True) / (v_m.float().norm(dim=-1, keepdim=True) + 1e-4)
+        raw_sc = (rw * rel_err.clamp_max(2.0) + ch_m.float()) * val_m
         vcnt = valid_1d.view(1, n_blks, blk_vol).sum(dim=-1)
         ssum = raw_sc.view(M_eff, n_blks, blk_vol).sum(dim=-1)
         scores = torch.where(vcnt > 0.0, ssum / vcnt.clamp_min(1.0), torch.full_like(ssum, -1e4))
@@ -195,7 +249,7 @@ def morton_multigrid_vcycle(
 
         n_val_b = vcnt.expand(M_eff, -1).gather(1, active_blk).clamp_min(1.0)
         tscale = (n_val_b / float(dk)).reshape(M_eff * K, 1)
-        lam_l = (F.softplus(log_lam_locs[lvl]) + 0.05).unsqueeze(0).unsqueeze(2).expand(B_eff, -1, K, -1).reshape(M_eff * K, dk) * tscale
+        lam_l = (F.softplus(eff_lams[lvl]) + 0.05).unsqueeze(0).unsqueeze(2).expand(B_eff, -1, K, -1).reshape(M_eff * K, dk) * tscale
 
         kf_s = k_s.float()
         kb_s = kf_s * b_s.float()
