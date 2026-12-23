@@ -119,6 +119,18 @@ Trained from scratch in `BF16` (`T_train = 512`) on a `1.48 MB` real UTF-8 corpu
 
 ---
 
+## 7. Limitations & Methodological Caveats
+
+1. **Custom Kernels & Precision:** `BEAst`'s `modded-nanogpt` speed parity/advantage (`34.8k–40.6k tok/s`) relies on our fused Triton `triton_l2_born_lift96` kernel, zero-graph-break 1-`trsm` `sym_cholesky_solve`, `torch.compile`, and TF32 Tensor Cores (`float32_matmul_precision="high"`). While this mirrors PyTorch SDPA dispatching to hand-tuned CUTLASS/FlashAttention-2 kernels, uncompiled eager PyTorch `BEAst` is `~2×` slower at short context (`T ≤ 1K`).
+2. **Short `FineWeb10B` Token Horizon:** Our `124M modded-nanogpt` runs cover `6.5M–16.4M` tokens (`val ≈ 4.64–5.37`) on a single RTX 3090—useful for early-slope and systems comparisons, not yet a full Chinchilla/speedrun (`val ≤ 3.28`) or `1B+` scaling proof.
+3. **Iso-Token vs. Iso-Wall-Clock & Unmatched Params:** In the `modded-nanogpt` runs, pure `BEAstCausal` had `-5.5M` fewer non-embedding parameters than Softmax (`79.4M` vs. `84.9M`, `d_local = 64`). At short `T = 1,024` iso-token, pure `BEAstCausal` trailed Softmax by `+0.035` nats (`5.376` vs. `5.341`), while `Hybrid 3:1` tied Softmax (`5.344` vs. `5.341`) and beat it at `4K` (`5.313` vs. `5.342`). Pure `BEAstCausal`'s `-0.241` nat win at `T = 2,048` (`4.928` vs. `5.169`) is **iso-wall-clock** (`355s` GPU time, where higher throughput processes `11.1M` vs. `8.2M` tokens).
+4. **Far-Field Rank Ceiling (`91` Modes) & Selectivity:** Context beyond the local causal window compresses into `91` quadratic modes per head (`(1 + qᵀk)²` has a `4:1` peak-to-orthogonal ratio vs. Softmax's sharp `exp()`). Verbatim recall of `100+` unrelated distant entities hits a parametric capacity ceiling unless paired with `Hybrid 3:1`/`7:1` layers or wider `d_far_in = 16` (`153 → 160` modes).
+5. **Sparsity Prior vs. Adversarial Inputs (`BEAstGlobal`):** Aggressive `6.1%` leaf sparsity assumes natural-scene redundancy. On `100%` dense wall-to-wall crowds with zero background, accuracy drops `-18.7%` (`99.6% → 80.9%`); under extreme adversarial high-variance Gaussian static (`std = 8.0` vs. `0.25` target faces), hard Top-$K$ pruning still suffers gradient starvation on unselected tiles (`44.5%` even with scale-invariant relative residual routing).
+6. **Training Activation VRAM vs. Inference Cache:** At inference, `BEAstCausal` cuts `32K` (`BS=16`) cache memory by **`88×`** (`0.82 GB` vs. `72 GB`). During training, pure `BEAstCausal` currently uses **`+1.3–2.3 GB` more peak VRAM** than FlashAttention/SDPA (`9.1–10.0 GB` vs. `5.0–7.8 GB`) because Stage-1 FP32 scan intermediates are saved for autograd rather than recomputed (`Hybrid 3:1` matches Softmax VRAM at `2K–4K`: `6.8 GB` vs. `6.9 GB`).
+7. **2D Diffusion Scope & Hardware:** The `28-NFE` pixel ODE test is a single-image overfit diagnostic (`256×256`), not a large-scale `FID`/`KDD` training run. All benchmarks were measured on one Ampere **RTX 3090 (`sm_86`)** and have not been profiled against Hopper `H100` (`FA3`/`FP8`) or multi-node DDP.
+
+---
+
 ## Visual Figures & Reproducibility
 
 - **Camera-Ready Figure 1:** `docs/fig1_beast_arxiv.{svg,png}`
