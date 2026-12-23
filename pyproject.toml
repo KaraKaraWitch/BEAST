@@ -7,6 +7,7 @@ name = "beast-attn"
 version = "0.2.0"
 description = "BEAst: Coarse-to-Fine O(N) Attention — Global L2 Born-Kriging + Sparse Morton Multigrid"
 readme = "README.md"
+license = {text = "MIT"}
 requires-python = ">=3.10"
 dependencies = [
     "torch>=2.5",

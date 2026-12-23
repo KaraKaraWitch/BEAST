@@ -155,3 +155,22 @@ $$
   - `evals/train_modded_nanogpt.py` — 124M `modded-nanogpt` drop-in benchmark on FineWeb10B (`./data/fineweb10B/`).
 - `docs/` — Camera-ready Figure 1 (`fig1_beast_arxiv.{svg,png}`) and architecture diagrams.
 - `HOLISTIC_REPORT.md` & `results/` — Consolidated benchmark tables, JSON logs, and plots.
+
+---
+
+## Citation
+
+```bibtex
+@software{karakarawitch2026beast,
+  author  = {KaraKaraWitch},
+  title   = {{BEAst}: Better Attention from the Lens of a Game Developer},
+  year    = {2026},
+  month   = dec,
+  url     = {https://github.com/KaraKaraWitch/BEAST},
+  license = {MIT}
+}
+```
+
+## License
+
+Released under the [MIT License](LICENSE).
