@@ -129,6 +129,8 @@ $$
 - Freeman, Sannikov & Pitt-Francis (2026), *Split Radiance Cascades* (`arXiv:2607.20384`)
 - Miazga, Condor & Didyk (2026), *Beyond Spherical Harmonics* (`arXiv:2606.09794`)
 - Majercik et al. (2019), *Dynamic Diffuse Global Illumination* (DDGI)
+- Goldstein, Singhal & Cheah (2026), *Key-Value Means: Transformers with Expandable Block-Recurrent Compressed Memory* (`arXiv:2605.09877`)
+- Goldstein, Shimose & Cheah (2026), *Level of Detail Attention: Allocating Resolution Instead of Sparsity* (`arXiv:2612.06330`)
 
 ---
 
