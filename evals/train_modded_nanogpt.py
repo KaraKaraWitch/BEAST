@@ -373,7 +373,7 @@ def run_variant(variant: str, train_toks: torch.Tensor, val_toks: torch.Tensor, 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--variants", type=str, default="softmax,beast,hybrid")
+    ap.add_argument("--variants", type=str, default="softmax,beast")
     ap.add_argument("--data-dir", type=str, default=str(REPO_ROOT / "data" / "fineweb10B"))
     ap.add_argument("--steps", type=int, default=200)
     ap.add_argument("--seq-len", type=int, default=1024)
