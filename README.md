@@ -36,15 +36,27 @@
 ## Observations: How We Got Here
 
 ### 1. Standard Attention works, but pays $O(N^2)$
-$$\mathbf{y}_i = \sum_{j=1}^{N} \mathrm{softmax}\!\left(\frac{q_i^\top k_j}{\sqrt{d}}\right) v_j$$
+
+$$
+\mathbf{y}_i = \sum_{j=1}^{N} \mathrm{softmax}\!\left(\frac{q_i^\top k_j}{\sqrt{d}}\right) v_j
+$$
+
 Every token compares against every other token directly. Recall is strong, but compute scales as $O(N^2)$ and autoregressive KV-cache memory scales as $O(N)$—which hits a wall at long context (`32K+`) and high-resolution images (`4K = 65,536` patches).
 
 ### 2. Linear RNNs (`RWKV-7`, `DeltaNet`) prove a compact $d \times d$ state works in $O(N)$
-$$S_t = S_{t-1}\big(w_t - k_t k_t^\top\big) + v_t k_t^\top, \qquad \mathbf{y}_t = q_t^\top S_t$$
+
+$$
+S_t = S_{t-1}\big(w_t - k_t k_t^\top\big) + v_t k_t^\top, \qquad \mathbf{y}_t = q_t^\top S_t
+$$
+
 We know this works in practice: maintaining a fixed-size associative memory $S_t$ gives linear $O(N)$ scaling and constant $O(1)$ decode memory. The catch is that updating $S_t$ one token at a time is an *online* rank-1 approximation—it introduces 1D scan-order bias (awkward in 2D/3D) and can only partially decorrelate overlapping keys before earlier tokens decay.
 
 ### 3. Solving that same Delta Rule in closed form gives Inverse-Gram Ridge Attention (`Gram-Delta`)
-$$S = \big(K^\top B K + \lambda I\big)^{-1} K^\top B V, \qquad Y = Q S$$
+
+$$
+S = \big(K^\top B K + \lambda I\big)^{-1} K^\top B V, \qquad Y = Q S
+$$
+
 *(Rooted in inverse-Gram / least-squares attention: Garnelo & Czarnecki, `arXiv:2305.10203`; Coulombe, `arXiv:2504.09663`.)*
 
 Instead of approximate sequential updates, inverting the tiny $d \times d$ Gram matrix solves the exact global least-squares fit in one shot. Correlated background tokens (e.g. 950 sky patches) automatically whiten down into one subspace direction rather than drowning out a rare foreground token—still strictly $O(N)$ and order-free.
@@ -54,17 +66,33 @@ Instead of approximate sequential updates, inverting the tiny $d \times d$ Gram 
 2. **Global rank ceiling ($d$ slots for the whole canvas/sequence):** once a scene has more distinct fine details than global slots (e.g. `128` local entities competing for `64` slots), a single global solve inevitably blurs them.
 
 ### 4. Real-time graphics solved this exact transport bottleneck decades ago
-Kajiya's rendering equation $L_{\text{out}}(\mathbf{x}) = L_e(\mathbf{x}) + \int K(\mathbf{x}, \mathbf{y})\, L_{\text{in}}(\mathbf{y})\, d\mathbf{y}$ is the exact same linear transport problem:
+
+Kajiya's rendering equation is the exact same linear transport problem:
+
+$$
+L_{\text{out}}(\mathbf{x}) = L_e(\mathbf{x}) + \int K(\mathbf{x}, \mathbf{y})\, L_{\text{in}}(\mathbf{y})\, d\mathbf{y}
+$$
+
 - **Flat linear `Gram-Delta`** behaves like a single **L1 Spherical Harmonics probe**: fast, de-crowded broad context, too smooth and rank-capped for dense fine detail.
-- **Lifting keys to a degree-2 non-negative basis $\Phi_2(k)$** ($\langle \Phi_2(q), \Phi_2(k)\rangle = (1 + q^\top k)^2 \ge 0$, with Ordinary Kriging $\sum w = 1$) behaves like upgrading **L1 → L2 SH**: strictly non-negative, sharper directional lobes, `100%` `RoPE`-compatible.
+- **Lifting keys to a degree-2 non-negative basis $\Phi_2(k)$** behaves like upgrading **L1 → L2 SH** (strictly non-negative, sharper directional lobes, `100%` `RoPE`-compatible, with Ordinary Kriging $\sum w = 1$):
+
+$$
+\big\langle \Phi_2(q),\, \Phi_2(k) \big\rangle = \big(1 + q^\top k\big)^2 \ge 0
+$$
+
 - **How engines (`Radiance Cascades`, `Virtual Shadow Maps`) recover crisp local detail without $O(N^2)$:** stop cramming high-frequency detail into the global probe—use the global probe for the far-field, and refine **only the unexplained residual** locally through a coarse-to-fine hierarchy.
 
 ### 5. Where that lands: `BEAst`
-Putting those two observations together gives a two-stage coarse-to-fine $O(N)$ operator:
 
-$$I_0 = \Phi_2(Q_g)\Big(W \cdot \big(\Phi_2(K_g)^\top B \Phi_2(K_g)\big) + \Lambda_0\Big)^{-1}\Big(W \cdot \big(\Phi_2(K_g)^\top B V\big)\Big)$$
+Putting those observations together gives a two-stage coarse-to-fine $O(N)$ operator:
 
-$$I_\ell = I_{\ell-1} + \alpha_\ell \odot \mathrm{LocalSolve}\!\big(Q_\ell, K_\ell,\; \underbrace{V - I_{\ell-1}}_{\text{unexplained residual}}\big)$$
+$$
+I_0 = \Phi_2(Q_g)\Big(W \cdot \big(\Phi_2(K_g)^\top B \Phi_2(K_g)\big) + \Lambda_0\Big)^{-1}\Big(W \cdot \big(\Phi_2(K_g)^\top B V\big)\Big)
+$$
+
+$$
+I_\ell = I_{\ell-1} + \alpha_\ell \odot \mathrm{LocalSolve}\!\big(Q_\ell, K_\ell,\; \underbrace{V - I_{\ell-1}}_{\text{unexplained residual}}\big)
+$$
 
 - **Stage 1 ($I_0$):** Non-negative degree-2 ridge memory (`12 → 96` fused Triton lift + FP32 Cholesky). Runs as one global solve in bidirectional grids (`BEAstGlobal`), or a data-dependent causal prefix scan $W$ in 1D LLMs (`BEAstCausal`) and 3D/4D video (`BEAstStream`).
 - **Stage 2 ($\Delta J_\ell$):** Fits **only the residual $V - I_{\ell-1}$**—either on active Top-$K$ blocks of a flat Morton $2^k$-tree (`1D` binary tree, `2D` quadtree, `3D` octree) or a seam-free causal overlap window (`BEAstCausal`). Because the update is additive on the residual, whatever $I_0$ already got right stays untouched ($V = I_0 \Rightarrow \Delta J_\ell = 0$).
