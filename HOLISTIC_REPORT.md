@@ -110,7 +110,16 @@ Trained from scratch in `BF16` (`T_train = 512`) on a `1.48 MB` real UTF-8 corpu
 | **`hybrid` (`3:1`, `80.78M`)** | **`35.6k`** (`230ms / 6.7G`) | `32.3k` (`254ms / 6.8G`) | `25.8k` (`317ms / 6.8G`) |
 | **`beast` (100% Pure, `79.40M`)** | `34.8k` (`236ms / 9.1G`) | **`35.1k`** (`233ms / 9.1G`) | **`34.1k` (`240ms / 9.2G` — `2.13×` faster!)** |
 
-### 6B. Equal GPU Wall-Clock Training (`T = 2,048`, `~355s` on RTX 3090, `FineWeb10B`)
+### 6B. Iso-Step / Iso-Token Training (`T = 1,024`, `200` steps = `6.55M` tokens on `FineWeb10B`)
+| Variant (`NonEmb`) | Steps / Tokens | `val@1K` ↓ | **ZS `4K` ↓** | **Late `3K..4K` Q4 ↓** | Throughput ↑ | Wall Time | Peak VRAM |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `softmax` (`84.93M`) | `200` (`6.55M`) | `5.3413` | `5.3514` | `5.3422` | `39.4k tok/s` | `166.5s` | `7.75 GB` |
+| **`hybrid` (`3:1`, `80.74M`)** | `200` (`6.55M`) | `5.3439` *(ties)* | **`5.3311`** | **`5.3129` (`-0.029`)** | `40.3k tok/s` | `162.5s` | `9.31 GB` |
+| **`beast` (100% Pure, `79.34M`)** | `200` (`6.55M`) | `5.3763` *(`+0.035`)* | `5.3647` | **`5.3407`** | **`40.6k tok/s`** | **`161.5s`** | `9.79 GB` |
+
+*(At `T = 2,048` iso-step `250` steps / `8.19M` tokens — note `softmax` had finished LR cooldown while `beast`/`hybrid` were still on plateau LR — `val@2K` was `softmax = 5.1691`, `hybrid = 5.1924` (`284s`), `beast = 5.2530` (`261s`).)*
+
+### 6C. Equal GPU Wall-Clock Training (`T = 2,048`, `~355s` on RTX 3090, `FineWeb10B`)
 | Variant (`NonEmb`) | GPU Time | Tokens | `val@2K` ↓ | **ZS `4K` ↓** | **Late `3K..4K` Q4 ↓** | Throughput ↑ |
 |---|---:|---:|---:|---:|---:|---:|
 | `softmax` (`84.93M`) | `355.1s` | `8.19M` | `5.1691` | `5.1687` | `5.1489` | `23.1k tok/s` |

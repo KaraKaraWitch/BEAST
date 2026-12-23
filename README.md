@@ -44,10 +44,7 @@ $$
 In physics and rendering, this is the discrete form of **Kajiya's rendering equation** — outgoing signal at query $\mathbf{x}$ equals self-emission (the residual skip) plus a non-negative transport integral over all sources $\mathbf{y}$:
 
 $$
-L_{\text{out}}(\mathbf{x})
-= \underbrace{L_e(\mathbf{x})}_{\text{residual skip}}
-+ \int_{\mathcal{M}} \underbrace{K(\mathbf{x}, \mathbf{y})}_{\text{attention kernel } \ge 0}\,
-  \underbrace{L_{\text{in}}(\mathbf{y})}_{\text{value } v(\mathbf{y})}\, d\mu(\mathbf{y})
+L_{\text{out}}(\mathbf{x}) = \underbrace{L_e(\mathbf{x})}_{\text{residual skip}} + \int_{\mathcal{M}} \underbrace{K(\mathbf{x}, \mathbf{y})}_{\text{attention kernel } \ge 0}\,\underbrace{L_{\text{in}}(\mathbf{y})}_{\text{value } v(\mathbf{y})}\, d\mu(\mathbf{y})
 $$
 
 Evaluating every pair $(\mathbf{x}, \mathbf{y})$ directly gives strong recall, but costs $O(N^2)$ compute and $O(N)$ KV-cache memory—hitting a wall at long context (`32K+`) and high-resolution images (`4K = 65,536` patches).
