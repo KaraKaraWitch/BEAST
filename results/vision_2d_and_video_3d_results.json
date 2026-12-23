@@ -1,0 +1,85 @@
+{
+  "ode_2d_28nfe": {
+    "Softmax_O(N2)": {
+      "params_M": 4.86,
+      "train_s": 15.3,
+      "ode_28nfe_psnr_dB": 30.37,
+      "hf_sharpness_pct": 78.8
+    },
+    "GramDelta_v1": {
+      "params_M": 5.13,
+      "train_s": 11.8,
+      "ode_28nfe_psnr_dB": 28.47,
+      "hf_sharpness_pct": 77.3
+    },
+    "BEAst_2C_L2": {
+      "params_M": 4.84,
+      "train_s": 20.6,
+      "ode_28nfe_psnr_dB": 28.29,
+      "hf_sharpness_pct": 77.4
+    },
+    "BEAst_UltraSprs": {
+      "params_M": 5.0,
+      "train_s": 29.2,
+      "ode_28nfe_psnr_dB": 28.47,
+      "hf_sharpness_pct": 77.2
+    }
+  },
+  "video_3d": {
+    "occlusion_recall": {
+      "FrameIndep_2D_Only": {
+        "T6_acc": -1.27,
+        "T10_zs_acc": -3.34,
+        "train_s": 7.0
+      },
+      "Spacetime_Softmax3D": {
+        "T6_acc": 62.64,
+        "T10_zs_acc": 63.23,
+        "train_s": 1.3
+      },
+      "BEAst_Video3D_DDGI": {
+        "T6_acc": 97.03,
+        "T10_zs_acc": 96.37,
+        "train_s": 20.5
+      }
+    },
+    "vram_scaling_512p_frames": {
+      "Spacetime_Softmax3D": {
+        "4": {
+          "ms": 2.7,
+          "peak_gb": 0.11
+        },
+        "16": {
+          "ms": 29.4,
+          "peak_gb": 0.96
+        },
+        "32": {
+          "ms": 125.8,
+          "peak_gb": 3.39
+        },
+        "64": {
+          "ms": 588.7,
+          "peak_gb": 12.77
+        }
+      },
+      "BEAst_Video3D_DDGI": {
+        "4": {
+          "ms": 13.6,
+          "peak_gb": 0.28
+        },
+        "16": {
+          "ms": 53.2,
+          "peak_gb": 0.19
+        },
+        "32": {
+          "ms": 106.3,
+          "peak_gb": 0.32
+        },
+        "64": {
+          "ms": 211.6,
+          "peak_gb": 0.58
+        }
+      }
+    }
+  }
+}

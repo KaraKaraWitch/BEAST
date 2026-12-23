@@ -1,0 +1,12 @@
+{
+  "beast": {
+    "variant": "beast",
+    "non_emb_M": 79.4,
+    "val_train_len": 4.9279,
+    "val_4k_zs": 4.911,
+    "val_4k_q4": 4.8753,
+    "tok_s": 31340,
+    "train_s": 355.5,
+    "peak_gb": 10.03
+  }
+}

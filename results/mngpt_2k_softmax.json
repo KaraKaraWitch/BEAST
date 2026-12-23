@@ -1,0 +1,12 @@
+{
+  "softmax": {
+    "variant": "softmax",
+    "non_emb_M": 84.93,
+    "val_train_len": 5.1691,
+    "val_4k_zs": 5.1687,
+    "val_4k_q4": 5.1489,
+    "tok_s": 23067,
+    "train_s": 355.1,
+    "peak_gb": 7.77
+  }
+}

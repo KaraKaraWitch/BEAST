@@ -1,0 +1,12 @@
+{
+  "hybrid": {
+    "variant": "hybrid",
+    "non_emb_M": 80.78,
+    "val_train_len": 4.9409,
+    "val_4k_zs": 4.9286,
+    "val_4k_q4": 4.8945,
+    "tok_s": 28781,
+    "train_s": 364.3,
+    "peak_gb": 9.48
+  }
+}

@@ -1,0 +1,234 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 502" width="1160" height="502">
+  <defs>
+    <style>
+      .bg     { fill: #ffffff; }
+      .panel  { fill: #ffffff; stroke: #cbd5e1; stroke-width: 1.0; rx: 4; }
+      .plbl   { font: 700 12.5px "DejaVu Serif", Georgia, serif; fill: #111827; }
+      .op     { font: 600 10.8px "DejaVu Sans", Arial, sans-serif; fill: #111827; }
+      .op-sm  { font: 600 9.8px "DejaVu Sans", Arial, sans-serif; fill: #374151; }
+      .math   { font: italic 11.8px "DejaVu Serif", Georgia, serif; fill: #111827; }
+      .math-b { font: 700 italic 12px "DejaVu Serif", Georgia, serif; fill: #111827; }
+      .math-s { font: italic 10.5px "DejaVu Serif", Georgia, serif; fill: #1f2937; }
+      .sub    { font-size: 7.8px; }
+      .sup    { font-size: 7.8px; }
+      .dim    { font: 500 9.3px "DejaVu Sans Mono", monospace; fill: #4b5563; }
+      .note   { font: 400 9.3px "DejaVu Sans", Arial, sans-serif; fill: #4b5563; }
+      .wire   { fill: none; stroke: #1f2937; stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; }
+      .wdash  { fill: none; stroke: #64748b; stroke-width: 1.1; stroke-dasharray: 4 3; stroke-linecap: round; stroke-linejoin: round; }
+      .box-n  { fill: #f8fafc; stroke: #475569; stroke-width: 1.15; rx: 3; }
+      .box-b  { fill: #edf4fc; stroke: #2b5b9e; stroke-width: 1.2; rx: 3; }
+      .box-a  { fill: #fcf6ea; stroke: #9c6615; stroke-width: 1.2; rx: 3; }
+      .box-r  { fill: #fbefef; stroke: #a63446; stroke-width: 1.2; rx: 3; }
+      .box-g  { fill: #edf7f1; stroke: #1e7350; stroke-width: 1.2; rx: 3; }
+      .circ   { fill: #ffffff; stroke: #1f2937; stroke-width: 1.25; }
+    </style>
+    <marker id="ar" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+      <path d="M 0 1.4 L 9 5 L 0 8.6 z" fill="#1f2937"/>
+    </marker>
+    <marker id="arg" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+      <path d="M 0 1.4 L 9 5 L 0 8.6 z" fill="#64748b"/>
+    </marker>
+    <linearGradient id="decayGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#f8fafc"/>
+      <stop offset="55%" stop-color="#e5c896"/>
+      <stop offset="100%" stop-color="#b4690e"/>
+    </linearGradient>
+    <linearGradient id="l2Grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#c9def6"/>
+      <stop offset="50%" stop-color="#ddeaf9"/>
+      <stop offset="100%" stop-color="#c9def6"/>
+    </linearGradient>
+  </defs>
+
+  <rect class="bg" width="1160" height="502"/>
+
+  <!-- ====================================================================== -->
+  <!-- PANEL (a): BEAstNd COMPUTATION GRAPH                                   -->
+  <!-- ====================================================================== -->
+  <rect x="14" y="14" width="722" height="420" class="panel"/>
+  <text x="28" y="36" class="plbl">(a) BEAstNd Computation Graph: Global L2 Ridge + Sparse Residual Multigrid V-Cycle</text>
+
+  <!-- Input X -->
+  <rect x="28" y="176" width="52" height="46" class="box-n"/>
+  <text x="54" y="197" text-anchor="middle" class="math-b">X</text>
+  <text x="54" y="213" text-anchor="middle" class="dim">N × D</text>
+
+  <!-- Linear QKV Split -->
+  <path class="wire" d="M 80 199 L 98 199"/>
+  <path class="wire" d="M 98 199 L 98 106 L 122 106" marker-end="url(#ar)"/>
+  <path class="wire" d="M 98 199 L 122 199" marker-end="url(#ar)"/>
+  <path class="wire" d="M 98 199 L 98 326 L 122 326" marker-end="url(#ar)"/>
+
+  <!-- === TOP LANE: LEVEL 0 GLOBAL FAR-FIELD === -->
+  <rect x="114" y="54" width="602" height="106" fill="#f7fafe" stroke="#b9d1ec" stroke-width="0.9" stroke-dasharray="3 2" rx="4"/>
+  <text x="124" y="69" class="op-sm" style="fill:#2b5b9e">Level 0 — Global Far-Field (O(N), non-negative degree-2 kernel)</text>
+
+  <!-- Q_g, K_g -->
+  <rect x="125" y="82" width="94" height="48" class="box-b"/>
+  <text x="172" y="102" text-anchor="middle" class="math">Q<tspan class="sub" dy="3">g</tspan><tspan dy="-3">, K</tspan><tspan class="sub" dy="3">g</tspan><tspan dy="-3">, β</tspan><tspan class="sub" dy="3">0</tspan></text>
+  <text x="172" y="119" text-anchor="middle" class="dim">RoPE (N×12)</text>
+
+  <path class="wire" d="M 219 106 L 236 106" marker-end="url(#ar)"/>
+
+  <!-- Phi_2 Born Lift -->
+  <rect x="239" y="82" width="96" height="48" class="box-b"/>
+  <text x="287" y="101" text-anchor="middle" class="op">Born-L2 Lift Φ<tspan class="sub" dy="2">2</tspan></text>
+  <text x="287" y="118" text-anchor="middle" class="dim">N×12 → N×96</text>
+
+  <path class="wire" d="M 335 106 L 352 106" marker-end="url(#ar)"/>
+
+  <!-- Gram + Causal Prefix Scan -->
+  <rect x="355" y="79" width="132" height="54" class="box-b"/>
+  <text x="421" y="96" text-anchor="middle" class="op">Gram &amp; DDGI Scan</text>
+  <text x="421" y="112" text-anchor="middle" class="math-s">G = W·(Φ<tspan class="sub" dy="2">2</tspan><tspan dy="-2">ᵀBΦ</tspan><tspan class="sub" dy="2">2</tspan><tspan dy="-2">) + Λ</tspan><tspan class="sub" dy="2">0</tspan></text>
+  <text x="421" y="126" text-anchor="middle" class="dim">96×96 (FP32 sym.)</text>
+
+  <path class="wire" d="M 487 106 L 504 106" marker-end="url(#ar)"/>
+
+  <!-- Cholesky Solve -->
+  <rect x="507" y="82" width="106" height="48" class="box-b"/>
+  <text x="560" y="101" text-anchor="middle" class="op">Cholesky Solve</text>
+  <text x="560" y="118" text-anchor="middle" class="math-s">I<tspan class="sub" dy="2">0</tspan><tspan dy="-2"> = Φ</tspan><tspan class="sub" dy="2">2</tspan><tspan dy="-2">(Q</tspan><tspan class="sub" dy="2">g</tspan><tspan dy="-2">) G⁻¹R</tspan></text>
+
+  <!-- I_0 wire out -->
+  <path class="wire" d="M 613 106 L 648 106 L 648 186" marker-end="url(#ar)"/>
+  <text x="631" y="99" text-anchor="middle" class="math-b">I<tspan class="sub" dy="2">0</tspan></text>
+  <text x="664" y="148" class="dim">N×d</text>
+
+  <!-- === MIDDLE LANE: SHARED VALUE V === -->
+  <rect x="125" y="178" width="66" height="42" class="box-n"/>
+  <text x="158" y="196" text-anchor="middle" class="math-b">V</text>
+  <text x="158" y="211" text-anchor="middle" class="dim">N × d</text>
+
+  <!-- V feeds Gram RHS R -->
+  <path class="wire" d="M 191 190 L 421 190 L 421 136" marker-end="url(#ar)"/>
+  <text x="310" y="183" class="math-s">R = W·(Φ<tspan class="sub" dy="2">2</tspan><tspan dy="-2">ᵀBV)</tspan></text>
+
+  <!-- V feeds Residual Subtraction Node (-) -->
+  <path class="wire" d="M 191 204 L 306 204 L 306 250" marker-end="url(#ar)"/>
+
+  <!-- === BOTTOM LANE: LEVELS 1..L SPARSE MORTON 2^k-TREE V-CYCLE === -->
+  <rect x="114" y="226" width="504" height="194" fill="#fffdf8" stroke="#e2cca0" stroke-width="0.9" stroke-dasharray="3 2" rx="4"/>
+  <text x="124" y="241" class="op-sm" style="fill:#9c6615">Levels ℓ = 1 … L — Sparse Morton 2ᵏ-Tree Multigrid V-Cycle</text>
+
+  <!-- Residual Subtraction Node E_{l-1} = V - I_{l-1} -->
+  <circle cx="306" cy="264" r="11" class="circ"/>
+  <text x="306" y="268" text-anchor="middle" class="op">−</text>
+  <text x="330" y="268" class="math">E<tspan class="sub" dy="3">ℓ−1</tspan><tspan dy="-3"> = V − I</tspan><tspan class="sub" dy="3">ℓ−1</tspan></text>
+
+  <!-- Dashed feedback from I_{l-1} to (-) -->
+  <path class="wdash" d="M 634 199 L 604 199 L 604 214 L 319 214 L 319 253" marker-end="url(#arg)"/>
+  <text x="488" y="210" class="note">current estimate <tspan class="math-s">I</tspan><tspan class="math-s sub" dy="2">ℓ−1</tspan></text>
+
+  <!-- Matryoshka Local Q_loc, K_loc -->
+  <rect x="125" y="302" width="90" height="48" class="box-a"/>
+  <text x="170" y="321" text-anchor="middle" class="math">Q<tspan class="sub" dy="3">loc</tspan><tspan dy="-3">, K</tspan><tspan class="sub" dy="3">loc</tspan></text>
+  <text x="170" y="339" text-anchor="middle" class="dim">d<tspan class="sub" dy="2">ℓ</tspan><tspan dy="-2"> ∈ {32,24,16}</tspan></text>
+
+  <!-- Top-K Morton Subdivision Box -->
+  <rect x="236" y="298" width="144" height="56" class="box-a"/>
+  <text x="308" y="315" text-anchor="middle" class="op">Morton Top-K<tspan class="sub" dy="2">ℓ</tspan><tspan dy="-2"> Router</tspan></text>
+  <text x="308" y="331" text-anchor="middle" class="math-s">s<tspan class="sub" dy="2">ℓ</tspan><tspan dy="-2"> = mean(log(1 + ‖E‖</tspan><tspan class="sub" dy="2">2</tspan><tspan dy="-2">))</tspan></text>
+  <text x="308" y="346" text-anchor="middle" class="dim">ρ<tspan class="sub" dy="2">ℓ</tspan><tspan dy="-2">: 50% → 17.5% → 6.1%</tspan></text>
+
+  <path class="wire" d="M 306 275 L 306 295" marker-end="url(#ar)"/>
+  <path class="wire" d="M 215 326 L 233 326" marker-end="url(#ar)"/>
+
+  <!-- Local Residual Solver on Active Top-K Blocks ONLY -->
+  <path class="wire" d="M 380 326 L 404 326" marker-end="url(#ar)"/>
+  <rect x="407" y="295" width="198" height="62" class="box-r"/>
+  <text x="506" y="313" text-anchor="middle" class="op">Active-Block Residual Solve</text>
+  <text x="506" y="330" text-anchor="middle" class="math-s">ΔJ<tspan class="sub" dy="2">ℓ</tspan><tspan dy="-2"> = Solve(Q</tspan><tspan class="sub" dy="2">ℓ</tspan><tspan dy="-2">, K</tspan><tspan class="sub" dy="2">ℓ</tspan><tspan dy="-2">, E</tspan><tspan class="sub" dy="2">ℓ−1</tspan><tspan dy="-2">)</tspan></text>
+  <text x="506" y="347" text-anchor="middle" class="dim">Trace-norm Gram (2D) / Causal (1D)</text>
+
+  <!-- Loop-back indicator for l = 1..L -->
+  <path class="wdash" d="M 506 357 L 506 394 L 308 394 L 308 357" marker-end="url(#arg)"/>
+  <text x="407" y="408" text-anchor="middle" class="note">recurse parent <tspan class="math-s">p</tspan> → 2ᵏ children (<tspan class="math-s">ℓ</tspan> = 1 … <tspan class="math-s">L</tspan>)</text>
+
+  <!-- === RIGHT ACCUMULATION + OUTPUT Y === -->
+  <circle cx="648" cy="199" r="13" class="circ"/>
+  <text x="648" y="204" text-anchor="middle" class="op" style="font-size:14px">+</text>
+
+  <!-- Wire from ΔJ_l to (+) -->
+  <path class="wire" d="M 605 326 L 648 326 L 648 215" marker-end="url(#ar)"/>
+  <text x="656" y="284" class="math-s">α<tspan class="sub" dy="2">ℓ</tspan><tspan dy="-2"> ⊙ ΔJ</tspan><tspan class="sub" dy="2">ℓ</tspan></text>
+  <text x="656" y="300" class="note">(fixed pt:</text>
+  <text x="656" y="312" class="note">E=0 ⇒ ΔJ=0)</text>
+
+  <!-- Output Projection Y = I_L W_O -->
+  <path class="wire" d="M 661 199 L 678 199" marker-end="url(#ar)"/>
+  <rect x="681" y="176" width="42" height="46" class="box-g"/>
+  <text x="702" y="196" text-anchor="middle" class="math-b">Y</text>
+  <text x="702" y="212" text-anchor="middle" class="dim">N×D</text>
+
+  <!-- ====================================================================== -->
+  <!-- PANEL (b): EFFECTIVE N x N TRANSPORT MATRIX STRUCTURE                  -->
+  <!-- ====================================================================== -->
+  <rect x="750" y="14" width="396" height="420" class="panel"/>
+  <text x="764" y="36" class="plbl">(b) Effective N×N Transport Matrix Structure</text>
+
+  <!-- Sub-row 1: Softmax Attention -->
+  <rect x="766" y="56" width="102" height="102" fill="#ffffff" stroke="#374151" stroke-width="1.1"/>
+  <polygon points="767,57 767,157 867,157" fill="#e29d9d" opacity="0.88"/>
+  <polygon points="767,57 867,57 867,157" fill="#f7e3e3" opacity="0.45"/>
+  <line x1="767" y1="57" x2="867" y2="157" stroke="#a63446" stroke-width="1.2"/>
+  <text x="817" y="130" text-anchor="middle" class="math-s" style="fill:#7f1d1d">Dense</text>
+  <text x="884" y="78" class="op" style="fill:#881337">1. Softmax Attention</text>
+  <text x="884" y="96" class="math-s">A = softmax(QKᵀ / √d)</text>
+  <text x="884" y="116" class="dim">Time:  O(N² d)</text>
+  <text x="884" y="131" class="dim">Cache: O(N d)  [KV grows]</text>
+  <text x="884" y="148" class="note">Exact all-pairs; quadratic @ 4K / 32K</text>
+
+  <line x1="766" y1="176" x2="1130" y2="176" stroke="#e2e8f0" stroke-width="1"/>
+
+  <!-- Sub-row 2: RWKV / Linear RNN -->
+  <rect x="766" y="192" width="102" height="102" fill="#ffffff" stroke="#374151" stroke-width="1.1"/>
+  <polygon points="767,193 767,293 867,293" fill="url(#decayGrad)"/>
+  <line x1="767" y1="193" x2="867" y2="293" stroke="#9c6615" stroke-width="1.2"/>
+  <text x="808" y="268" text-anchor="middle" class="math-s" style="fill:#78350f">Rank-d</text>
+  <text x="884" y="214" class="op" style="fill:#78350f">2. RWKV / Linear RNN</text>
+  <text x="884" y="232" class="math-s">S<tspan class="sub" dy="2">t</tspan><tspan dy="-2"> = S</tspan><tspan class="sub" dy="2">t−1</tspan><tspan dy="-2">(w</tspan><tspan class="sub" dy="2">t</tspan><tspan dy="-2"> − k</tspan><tspan class="sub" dy="2">t</tspan><tspan dy="-2">k</tspan><tspan class="sub" dy="2">t</tspan><tspan dy="-2">ᵀ) + v</tspan><tspan class="sub" dy="2">t</tspan><tspan dy="-2">k</tspan><tspan class="sub" dy="2">t</tspan><tspan dy="-2">ᵀ</tspan></text>
+  <text x="884" y="252" class="dim">Time:  O(N d²)</text>
+  <text x="884" y="267" class="dim">Cache: O(d²)   [constant]</text>
+  <text x="884" y="284" class="note">1D decay &amp; fixed rank limit dense recall</text>
+
+  <line x1="766" y1="312" x2="1130" y2="312" stroke="#e2e8f0" stroke-width="1"/>
+
+  <!-- Sub-row 3: BEAst (Ours) -->
+  <rect x="766" y="324" width="102" height="102" fill="url(#l2Grad)" stroke="#1f2937" stroke-width="1.3"/>
+  <rect x="767" y="325" width="50" height="50" fill="#bcd6f2" stroke="#2b5b9e" stroke-width="0.9" opacity="0.65"/>
+  <rect x="817" y="375" width="50" height="50" fill="#bcd6f2" stroke="#2b5b9e" stroke-width="0.9" opacity="0.65"/>
+  <rect x="792" y="350" width="25" height="25" fill="#f5deb3" stroke="#9c6615" stroke-width="1.1"/>
+  <rect x="817" y="375" width="25" height="25" fill="#f5deb3" stroke="#9c6615" stroke-width="1.1"/>
+  <rect x="804.5" y="362.5" width="12.5" height="12.5" fill="#d97080" stroke="#881337" stroke-width="1.2"/>
+  <rect x="817" y="375" width="12.5" height="12.5" fill="#d97080" stroke="#881337" stroke-width="1.2"/>
+  <rect x="854.5" y="412.5" width="12.5" height="12.5" fill="#d97080" stroke="#881337" stroke-width="1.2"/>
+
+  <text x="884" y="344" class="op" style="fill:#1e3a8a">3. BEAst (Ours)</text>
+  <text x="884" y="362" class="math-s">A = Φ<tspan class="sub" dy="2">2</tspan><tspan dy="-2">(Q)G⁻¹Φ</tspan><tspan class="sub" dy="2">2</tspan><tspan dy="-2">(K)ᵀB + Σ</tspan><tspan class="sub" dy="2">ℓ</tspan><tspan dy="-2"> A</tspan><tspan class="sub" dy="2">ℓ</tspan><tspan class="sup" dy="-6">sp</tspan></text>
+  <text x="884" y="382" class="dim">Time:  O(N d<tspan class="sub" dy="2">f</tspan><tspan dy="-2">² + N Σ ρ</tspan><tspan class="sub" dy="2">ℓ</tspan><tspan dy="-2"> d</tspan><tspan class="sub" dy="2">ℓ</tspan><tspan dy="-2">²)</tspan></text>
+  <text x="884" y="397" class="dim">Cache: O(d<tspan class="sub" dy="2">f</tspan><tspan dy="-2">²) [const, 88× &lt; KV]</tspan></text>
+  <text x="884" y="414" class="note">Positive L2 global + full-rank sparse leaves</text>
+
+  <!-- ====================================================================== -->
+  <!-- BOTTOM STRIP: COMPACT CAMERA-READY NOTATION LEGEND                     -->
+  <!-- ====================================================================== -->
+  <rect x="14" y="444" width="1132" height="44" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.0" rx="4"/>
+  <text x="26" y="462" class="op-sm" style="fill:#111827">Notation:</text>
+
+  <!-- Column 1 -->
+  <text x="90" y="462" class="note"><tspan class="math-s">Φ</tspan><tspan class="math-s sub" dy="2">2</tspan><tspan dy="-2"> : degree-2 lift, ⟨Φ</tspan><tspan class="sub" dy="2">2</tspan><tspan dy="-2">(q),Φ</tspan><tspan class="sub" dy="2">2</tspan><tspan dy="-2">(k)⟩ = (1+qᵀk)²</tspan></text>
+  <text x="90" y="479" class="note"><tspan class="math-s">B</tspan> = diag(<tspan class="math-s">β</tspan><tspan class="math-s sub" dy="2">0</tspan><tspan dy="-2">) : per-token write gate ∈ (0,1)</tspan></text>
+
+  <!-- Column 2 -->
+  <text x="364" y="462" class="note"><tspan class="math-s">W</tspan> : causal decay scan (<tspan class="math-s">W</tspan>=1 if bidirectional)</text>
+  <text x="364" y="479" class="note"><tspan class="math-s">Λ</tspan><tspan class="math-s sub" dy="2">0</tspan><tspan dy="-2"> : Kriging ridge (Λ</tspan><tspan class="sub" dy="2">0,0</tspan><tspan dy="-2"> ≈ 0 ⇒ ∑w = 1)</tspan></text>
+
+  <!-- Column 3 -->
+  <text x="640" y="462" class="note"><tspan class="math-s">E</tspan><tspan class="math-s sub" dy="2">ℓ−1</tspan><tspan dy="-2"> = </tspan><tspan class="math-s">V − I</tspan><tspan class="math-s sub" dy="2">ℓ−1</tspan><tspan dy="-2"> : unexplained residual</tspan></text>
+  <text x="640" y="479" class="note"><tspan class="math-s">ρ</tspan><tspan class="math-s sub" dy="2">ℓ</tspan><tspan dy="-2"> : active block fraction at level ℓ</tspan></text>
+
+  <!-- Column 4 -->
+  <text x="892" y="462" class="note"><tspan class="math-s">ΔJ</tspan><tspan class="math-s sub" dy="2">ℓ</tspan><tspan dy="-2"> : active-block residual correction</tspan></text>
+  <text x="892" y="479" class="note"><tspan class="math-s">α</tspan><tspan class="math-s sub" dy="2">ℓ</tspan><tspan dy="-2"> ∈ (0,1) : residual gate  •  </tspan><tspan class="math-s">A</tspan><tspan class="math-s sub" dy="2">ℓ</tspan><tspan class="math-s sup" dy="-5">sp</tspan><tspan dy="3"> : sparse block op</tspan></text>
+</svg>
